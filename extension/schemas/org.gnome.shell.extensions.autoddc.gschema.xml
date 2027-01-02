@@ -4,88 +4,121 @@
     
     <key name="extension-enabled" type="b">
       <default>true</default>
-      <summary>Global Enable Switch</summary>
+      <summary>Auto DDC/CI Brightness</summary>
+      <description>Adjust external monitor brightness on a daily schedule.</description>
     </key>
 
     <key name="disabled-monitors" type="as">
       <default>[]</default>
-      <summary>List of display IDs to explicitly ignore</summary>
+      <summary>Disabled monitors</summary>
+      <description>Display IDs of monitors excluded from brightness adjustments.</description>
     </key>
 
-    <key name="use-automatic-location" type="b">
-      <default>false</default>
-      <summary>Use Automatic Location</summary>
+    <key name="schedule-mode" type="s">
+      <choices>
+        <choice value="automatic"/>
+        <choice value="city"/>
+        <choice value="clock"/>
+      </choices>
+      <default>'clock'</default>
+      <summary>Schedule mode</summary>
+      <description>Use automatic GeoClue location, a manually selected city, or manual clock times.</description>
+    </key>
+
+    <key name="city-name" type="s">
+      <default>''</default>
+      <summary>City or town</summary>
+      <description>City or town entered for the manual city schedule.</description>
+    </key>
+
+    <key name="city-location" type="(sdd)">
+      <default>('', 0.0, 0.0)</default>
+      <summary>Selected location</summary>
+      <description>Resolved name, latitude and longitude of the selected city or town.</description>
     </key>
 
     <key name="auto-dim-sunset" type="b">
       <default>true</default>
-      <summary>Decrease brightness at sunset</summary>
+      <summary>Sunset dimming</summary>
+      <description>Decrease brightness toward the sunset target.</description>
     </key>
 
     <key name="auto-brighten-sunrise" type="b">
       <default>false</default>
-      <summary>Increase brightness at sunrise</summary>
+      <summary>Sunrise brightening</summary>
+      <description>Increase brightness toward the sunrise target.</description>
     </key>
 
     <key name="catch-up-sunset" type="b">
       <default>true</default>
-      <summary>Catch up to target brightness if loaded after sunset</summary>
+      <summary>Sunset catch-up</summary>
+      <description>Start the sunset transition immediately if the target time has passed.</description>
     </key>
 
     <key name="catch-up-sunrise" type="b">
       <default>true</default>
-      <summary>Catch up to target brightness if loaded after sunrise</summary>
+      <summary>Sunrise catch-up</summary>
+      <description>Start the sunrise transition immediately if the target time has passed.</description>
     </key>
 
     <key name="cached-sunrise-time" type="s">
       <default>''</default>
-      <summary>Cached Sunrise Time</summary>
-    </key>
-
-    <key name="last-error" type="s">
-      <default>''</default>
-      <summary>Last Fetch Error</summary>
+      <summary>Cached sunrise time</summary>
+      <description>Most recently retrieved sunrise time for the selected location.</description>
     </key>
 
     <key name="cached-sunset-time" type="s">
       <default>''</default>
-      <summary>Cached Sunset Time</summary>
+      <summary>Cached sunset time</summary>
+      <description>Most recently retrieved sunset time for the selected location.</description>
     </key>
 
     <key name="sunset-hour" type="i">
       <default>20</default>
+      <summary>Sunset target hour</summary>
+      <description>Target hour for sunset dimming in manual clock mode.</description>
     </key>
 
     <key name="sunset-minute" type="i">
       <default>0</default>
+      <summary>Sunset target minute</summary>
+      <description>Target minute for sunset dimming in manual clock mode.</description>
     </key>
     
     <key name="sunrise-hour" type="i">
       <default>7</default>
+      <summary>Sunrise target hour</summary>
+      <description>Target hour for sunrise brightening in manual clock mode.</description>
     </key>
     
     <key name="sunrise-minute" type="i">
       <default>0</default>
+      <summary>Sunrise target minute</summary>
+      <description>Target minute for sunrise brightening in manual clock mode.</description>
     </key>
 
     <key name="min-brightness" type="i">
       <default>20</default>
-      <summary>Minimum Brightness Target (%)</summary>
+      <summary>Sunset target brightness (%)</summary>
+      <description>Target brightness for sunset dimming.</description>
     </key>
 
     <key name="max-brightness" type="i">
       <default>100</default>
-      <summary>Maximum Brightness Target (%)</summary>
+      <summary>Sunrise target brightness (%)</summary>
+      <description>Target brightness for sunrise brightening.</description>
     </key>
 
     <key name="dim-step-delay" type="i">
       <default>30</default>
-      <summary>Seconds between brightness steps</summary>
+      <summary>Step delay (seconds)</summary>
+      <description>Time between each brightness adjustment step.</description>
     </key>
 
     <key name="reset-on-exit" type="b">
       <default>true</default>
-      <summary>Reset brightness to 100% on exit</summary>
+      <summary>Reset on Disable</summary>
+      <description>Restore monitors to 100% brightness when the extension is disabled.</description>
     </key>
 
   </schema>

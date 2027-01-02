@@ -1,6 +1,6 @@
 /*
  * Sync external monitor brightness with daylight cycles via DDC/CI.
- * Copyright (C) 2026 chkndrp
+ * Copyright (C) 2027 chkndrp
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,25 +17,70 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 import GLib from 'gi://GLib';
-import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+
+import {
+    ExtensionPreferences,
+    gettext as _,
+} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+
+import { Ddc } from './src/ddc.js';
+import { createSession, geocodeCity } from './src/network.js';
+
+const SCHEDULE_MODES = ['automatic', 'city', 'clock'];
+
 
 export default class AutoDDCPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+        const iconsDir = this.dir.get_child('icons');
+        const iconsPath = iconsDir.get_path();
+
+        const iconTheme = Gtk.IconTheme.get_for_display(window.get_display());
+        iconTheme.add_search_path(iconsPath);
+
+        const createIcon = name => new Gtk.Image({
+            gicon: Gio.FileIcon.new(iconsDir.get_child(`${name}.svg`)),
+        });
+
+        const signalIds = [];
+        const connectSetting = (signal, callback) => {
+            signalIds.push(settings.connect(signal, callback));
+        };
+
+        const session = createSession(this.metadata);
+        const cancellable = new Gio.Cancellable();
+
+        window.connect('close-request', () => {
+            cancellable.cancel();
+            session.abort();
+            signalIds.forEach(id => settings.disconnect(id));
+
+            const paths = iconTheme.get_search_path();
+            const index = paths.lastIndexOf(iconsPath);
+            if (index !== -1) {
+                paths.splice(index, 1);
+                iconTheme.set_search_path(paths);
+            }
+
+            return false;
+        });
         
         const pageGeneral = new Adw.PreferencesPage({ 
             title: _('General'), 
-            icon_name: 'preferences-system-symbolic',
+            icon_name: 'display-symbolic',
         });
         const masterGroup = new Adw.PreferencesGroup({ 
             title: _('Master Control'),
         });
         const masterToggle = new Adw.SwitchRow({
-            title: _('Enable Auto DDC/CI Brightness'),
+            title: _('_Auto DDC/CI Brightness'),
+            subtitle: _('Adjust external monitor brightness on a daily schedule'),
+            use_underline: true,
         });
+        masterToggle.add_prefix(createIcon('media-playback-start-symbolic'));
         const monitorGroup = new Adw.PreferencesGroup({ 
             title: _('Monitors'), 
-            description: _('Scanning for DDC/CI displays...'),
+            description: _('Scanning for DDC/CI monitors…'),
         });
 
         settings.bind(
@@ -47,47 +92,23 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
         pageGeneral.add(monitorGroup);
 
         const scanMonitors = async () => {
-            const ddcutilPath = GLib.find_program_in_path('ddcutil');
-            if (!ddcutilPath) {
-                monitorGroup.set_description(_('Error: "ddcutil" executable not found in PATH. Please install it.'));
+            const ddc = new Ddc(cancellable);
+            if (!ddc.available) {
+                monitorGroup.set_description(_('Install “ddcutil” to manage monitors'));
                 return;
             }
 
             try {
-                const proc = new Gio.Subprocess({
-                    argv: [ddcutilPath, 'detect', '--brief'],
-                    flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-                });
-                proc.init(null);
-
-                const [stdout, _stderr] = await new Promise((resolve, reject) => {
-                    proc.communicate_utf8_async(null, null, (p, res) => {
-                        try {
-                            const [_ok, out, err] = p.communicate_utf8_finish(res);
-                            resolve([out, err]);
-                        } catch (e) {
-                            reject(e);
-                        }
-                    });
-                });
-
-                const outputString = String(stdout || '');
+                const monitors = await ddc.listMonitors();
                 const disabledList = settings.get_strv('disabled-monitors');
-                const regex = /Display\s+(\d+)[\s\S]*?Monitor:\s*([^\r\n]+)/g;
-                let found = false;
-                let match;
 
-                while ((match = regex.exec(outputString)) !== null) {
-                    const id = match[1];
-                    const model = match[2].trim().replace(/^Measure:\s*/i, '').replace(/:$/, '');
-
-                    if (model.toLowerCase().includes('invalid'))
-                        continue;
-
-                    found = true;
+                for (const { id, model } of monitors) {
                     const row = new Adw.SwitchRow({
-                        title: model || `Display ${id}`, subtitle: `ID: ${id}`,
+                        title: model || _('Monitor %s').replace('%s', id),
+                        subtitle: _('ID: %s').replace('%s', id),
+                        use_markup: false,
                     });
+                    row.add_prefix(createIcon('display-symbolic'));
                     
                     row.active = !disabledList.includes(id);
 
@@ -99,49 +120,156 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
                         } else {
                             currentDisabled = currentDisabled.filter(x => x !== id);
                         }
+
                         settings.set_strv('disabled-monitors', currentDisabled);
                     });
 
                     monitorGroup.add(row);
                 }
-                monitorGroup.set_description(found ? _('Managed Monitors') : _('No DDC/CI monitors found.'));
+
+                monitorGroup.set_description(monitors.length ? _('Choose which monitors to manage:') : _('No monitors found:'));
             } catch (e) {
-                monitorGroup.set_description(_(`Scan error: ${e.message}`));
+                if (!cancellable.is_cancelled())
+                    monitorGroup.set_description(_('Scan failed: %s').replace('%s', e.message));
             }
         };
+
         scanMonitors();
 
         const locationGroup = new Adw.PreferencesGroup({
             title: _('Schedule'),
         });
-        const autoToggle = new Adw.SwitchRow({
-            title: _('Use Automatic Location'),
+        const modeRow = new Adw.ComboRow({
+            title: _('Schedule mode'),
+            model: Gtk.StringList.new([
+                _('Automatic (GeoClue)'),
+                _('Manual (City)'),
+                _('Manual (Clock)'),
+            ]),
+            selected: SCHEDULE_MODES.indexOf(settings.get_string('schedule-mode')),
         });
+        modeRow.add_prefix(createIcon('preferences-system-time-symbolic'));
+        const cityRow = new Adw.EntryRow({
+            title: _('City or town'),
+            text: settings.get_string('city-name'),
+            show_apply_button: true,
+        });
+        cityRow.add_prefix(createIcon('find-location-symbolic'));
+        const cityResultRow = new Adw.ActionRow({
+            title: _('Selected Location'),
+            use_markup: false,
+        });
+        cityResultRow.add_prefix(createIcon('mark-location-symbolic'));
+        const locationServicesRow = new Adw.ActionRow({
+            title: _('Location services'),
+            subtitle: `${_('Manual lookup location data provided by')} <a href="https://nominatim.openstreetmap.org/">Nominatim</a>`,
+            use_markup: true,
+        });
+        locationServicesRow.add_prefix(createIcon('info-outline-symbolic'));
         const statusLabel = new Gtk.Label({
             label: '...', xalign: 0,
         });
         const statusRow = new Adw.ActionRow({
             title: _('Solar Times'),
         });
+        statusRow.add_prefix(createIcon('info-outline-symbolic'));
         const configGroup = new Adw.PreferencesGroup({
             title: _('Configuration'),
         });
         const rowSpeed = new Adw.SpinRow({
-            title: _('Step Delay (Seconds)'),
+            title: _('Step delay (seconds)'),
+            subtitle: _('Time between each brightness adjustment step'),
             adjustment: new Gtk.Adjustment({ 
                 lower: 1, 
                 upper: 600, 
                 step_increment: 1,
             }),
         });
+        rowSpeed.add_prefix(createIcon('view-refresh-symbolic'));
         const resetToggle = new Adw.SwitchRow({
-            title: _('Reset Brightness on exit/disable'),
+            title: _('_Reset on Disable'),
+            subtitle: _('Restore monitors to 100% brightness'),
+            use_underline: true,
         });
+        resetToggle.add_prefix(createIcon('edit-undo-symbolic'));
 
-        settings.bind(
-            'use-automatic-location', autoToggle, 'active',
-            Gio.SettingsBindFlags.DEFAULT,
-        );
+        const clearCachedTimes = () => {
+            settings.set_string('cached-sunrise-time', '');
+            settings.set_string('cached-sunset-time', '');
+        };
+        const saveCity = (city, location) => {
+            clearCachedTimes();
+            settings.set_string('city-name', city);
+            settings.set_value('city-location', new GLib.Variant('(sdd)', location));
+        };
+
+        let lookupPending = false;
+        const updateCityRow = () => {
+            const isCity = settings.get_string('schedule-mode') === 'city';
+            cityRow.sensitive = !lookupPending;
+            cityRow.visible = isCity;
+            cityResultRow.visible = isCity;
+            locationServicesRow.visible = isCity;
+        };
+        const showCityLocation = () => {
+            const [name] = settings.get_value('city-location').deepUnpack();
+            cityResultRow.subtitle = name || _('Type a city above and press enter');
+        };
+
+        const lookupCity = async () => {
+            if (lookupPending)
+                return;
+
+            const city = cityRow.text.trim();
+            if (!city) {
+                saveCity('', ['', 0, 0]);
+                return;
+            }
+
+            lookupPending = true;
+            updateCityRow();
+            cityResultRow.subtitle = _('Searching…');
+
+            try {
+                const location = await geocodeCity(session, city);
+                if (cancellable.is_cancelled())
+                    return;
+
+                if (location) {
+                    saveCity(city, location);
+                    showCityLocation();
+                } else {
+                    cityResultRow.subtitle = _('No city or town found with that name');
+                }
+            } catch (e) {
+                if (cancellable.is_cancelled())
+                    return;
+
+                console.warn(`${this.metadata.name}: City lookup failed: ${e.message}`);
+                cityResultRow.subtitle = _('City lookup failed: %s').replace('%s', e.message);
+            }
+
+            lookupPending = false;
+            updateCityRow();
+        };
+        cityRow.connect('apply', lookupCity);
+        cityRow.connect('entry-activated', lookupCity);
+
+        modeRow.connect('notify::selected', () => {
+            const mode = SCHEDULE_MODES[modeRow.selected];
+            if (mode === settings.get_string('schedule-mode'))
+                return;
+
+            clearCachedTimes();
+            settings.set_string('schedule-mode', mode);
+        });
+        connectSetting('changed::schedule-mode', () => {
+            modeRow.selected = SCHEDULE_MODES.indexOf(settings.get_string('schedule-mode'));
+            updateCityRow();
+        });
+        connectSetting('changed::city-location', showCityLocation);
+        updateCityRow();
+        showCityLocation();
 
         settings.bind(
             'dim-step-delay', rowSpeed, 'value',
@@ -153,7 +281,10 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
             Gio.SettingsBindFlags.DEFAULT,
         );
 
-        locationGroup.add(autoToggle);
+        locationGroup.add(modeRow);
+        locationGroup.add(cityRow);
+        locationGroup.add(cityResultRow);
+        locationGroup.add(locationServicesRow);
         statusRow.add_suffix(statusLabel);
         locationGroup.add(statusRow);
         pageGeneral.add(locationGroup);
@@ -170,11 +301,16 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
                 title: isSunrise ? _('Morning') : _('Evening'),
             });
             const toggle = new Adw.SwitchRow({
-                title: _('Enable'),
+                title: isSunrise ? _('Sunrise _Brightening') : _('Sunset _Dimming'),
+                use_underline: true,
             });
             const bri = new Adw.SpinRow({
-                title: _('Target brightness %'),
-                adjustment: new Gtk.Adjustment({ lower: 0, upper: 100, step_increment: 5 }),
+                title: _('Target brightness (%)'),
+                adjustment: new Gtk.Adjustment({
+                    lower: 0,
+                    upper: 100,
+                    step_increment: 5,
+                }),
             });
             const hour = new Adw.SpinRow({
                 title: _('Target hour'), 
@@ -193,9 +329,16 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
                 }),
             });
             const catchUp = new Adw.SwitchRow({ 
-                title: _('Catch Up'),
-                subtitle: _('Start transition immediately if currently past target time'),
+                title: _('Catch-_Up'),
+                subtitle: _('Start the transition immediately if the target time has passed'),
+                use_underline: true,
             });
+
+            toggle.add_prefix(createIcon('media-playback-start-symbolic'));
+            bri.add_prefix(createIcon('display-brightness-symbolic'));
+            hour.add_prefix(createIcon('preferences-system-time-symbolic'));
+            min.add_prefix(createIcon('alarm-symbolic'));
+            catchUp.add_prefix(createIcon('view-refresh-symbolic'));
 
             settings.bind(
                 isSunrise ? 'auto-brighten-sunrise' : 'auto-dim-sunset',
@@ -221,13 +364,13 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
             group.add(toggle);
             group.add(bri);
 
-            const updateSens = () => {
-                const auto = settings.get_boolean('use-automatic-location');
-                hour.set_sensitive(!auto); 
-                min.set_sensitive(!auto);
+            const updateTimeVisibility = () => {
+                const manual = settings.get_string('schedule-mode') === 'clock';
+                hour.visible = manual;
+                min.visible = manual;
             };
-            settings.connect('changed::use-automatic-location', updateSens);
-            updateSens();
+            connectSetting('changed::schedule-mode', updateTimeVisibility);
+            updateTimeVisibility();
 
             group.add(hour);
             group.add(min);
@@ -237,10 +380,23 @@ export default class AutoDDCPreferences extends ExtensionPreferences {
             return page;
         };
 
-        const updateLabel = () => {
-            statusLabel.set_text(`Rise: ${settings.get_string('cached-sunrise-time') || '--'} | Set: ${settings.get_string('cached-sunset-time') || '--'}`);
+        const getTime = prefix => {
+            if (settings.get_string('schedule-mode') !== 'clock')
+                return settings.get_string(`cached-${prefix}-time`) || '--';
+
+            return [`${prefix}-hour`, `${prefix}-minute`]
+                .map(key => settings.get_int(key).toString().padStart(2, '0'))
+                .join(':');
         };
-        settings.connect('changed::cached-sunrise-time', updateLabel);
+
+        const updateLabel = () => {
+            statusLabel.set_text(_('Rise: %s | Set: %s').replace('%s', getTime('sunrise')).replace('%s', getTime('sunset')));
+            statusRow.subtitle = settings.get_string('schedule-mode') === 'clock'
+                ? ''
+                : `${_('Data provided by')} <a href="https://sunrise-sunset.org">Sunrise-Sunset.org</a>`;
+        };
+
+        connectSetting('changed', updateLabel);
         updateLabel();
 
         window.add(pageGeneral);

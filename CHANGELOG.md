@@ -1,3 +1,11 @@
+# 1.2
+- Added a manual city schedule mode (via Nominatim) and better selection
+- Added icons, subtitles, etc to preferences
+- Switched to v2 of the sunrise-sunset.org API
+- Fixed reset on disable only restoring one of multiple monitors
+- Refactored and split the whole codebase
+- Bumped copyright to 2027
+
 # 1.1
 - Updated the code to better comply with gnome guidelines
 - Updated cleanup code

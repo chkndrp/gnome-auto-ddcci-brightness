@@ -1,7 +1,7 @@
 #!/bin/bash
 
 #  Sync external monitor brightness with daylight cycles via DDC/CI.
-#  Copyright (C) 2026 chkndrp
+#  Copyright (C) 2027 chkndrp
 #
 #  This program is free software: you can redistribute it and/or modify
 #  it under the terms of the GNU General Public License as published by
@@ -107,11 +107,12 @@ trap 'rm -rf -- "$staging_dir"' EXIT
 
 log "Staging extension package ..."
 cp -a "$extension_dir/." "$staging_dir/"
-rm -f -- "$staging_dir/package.json" "$staging_dir/eslint.config.js"
+rm -rf -- "$staging_dir/node_modules"
+rm -f -- "$staging_dir/package.json" "$staging_dir/package-lock.json" "$staging_dir/eslint.config.js" "$staging_dir/schemas/gschemas.compiled"
 cp "$script_dir/LICENSE" "$script_dir/CHANGELOG.md" "$script_dir/README.md" "$staging_dir/"
 
-log "Compiling schema ..."
-glib-compile-schemas "$staging_dir/schemas/"
+log "Checking schema ..."
+glib-compile-schemas --strict --dry-run "$staging_dir/schemas/"
 
 log "Creating ZIP package: $package_file"
 (
