@@ -18,7 +18,7 @@ import GLib from 'gi://GLib';
 
 import { 
     BRIGHTNESS_VCP,
-    DDCUTIL_MAX_TRIES
+    DDCUTIL_MAX_TRIES,
 } from './constants.js';
 
 

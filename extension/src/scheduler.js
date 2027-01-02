@@ -21,7 +21,7 @@ import { LocationProvider } from './location.js';
 
 import { 
     createSession, 
-    fetchSunTimes 
+    fetchSunTimes, 
 } from './network.js';
 
 import {
